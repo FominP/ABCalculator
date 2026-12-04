@@ -1,65 +1,52 @@
-# Repository working agreements
+# ABCalculator agent instructions
 
-These instructions apply to the whole repository. Keep changes small and tied to the issue being implemented.
+## Architecture and boundaries
 
-## Project invariants
+- Flask routes and validation: `app.py`; Jinja UI: `templates/index.html`; browser behavior/styles: `static/`.
+- `POST /calculate` accepts `{test_type, params}` and returns `{success, result}` or `{success, error}`. Statistical methods belong to `ab_test_analyzer`; preserve server validation, JSON contracts, and Russian UI copy.
+- Supported modes: two-proportion Z, Welch T, chi-square, SRM, MDE. Never log experiment inputs/results or add telemetry without an explicit task; see `docs/PRIVACY.md`.
+- Production: https://abcalculator.onrender.com. `render.yaml` uses Python 3.12.8, Gunicorn, and `/healthz`; merging to the deployment branch can deploy automatically. Preserve hosting unless requested.
 
-- This is a Python/Flask web app, not a static-only calculator. The Flask app and routes are in `app.py`; the page is `templates/index.html`, with browser behavior in `static/script.js` and styles in `static/style.css`.
-- All statistical calculations run on the server. The browser sends JSON (`test_type` and `params`) to `POST /calculate`; `app.py` validates inputs and delegates the statistical methods to `ab_test_analyzer`. Do not silently move calculations into JavaScript or change statistical behavior.
-- Supported analyses are two-proportion Z, Welch T, chi-square, SRM, and MDE. Preserve server-side validation and the documented JSON success/error contract when modifying them.
-- `GET /` serves the UI; `GET /healthz` is the Render health check. Never log experiment input payloads or add secrets to the repository.
-- Production is **https://abcalculator.onrender.com**, deployed as a Flask/Gunicorn service on Render, **not GitHub Pages**. `render.yaml` configures Python 3.12.8, `pip install -r requirements.txt`, `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 120`, `/healthz`, and automatic deploys on commits to the configured branch. A free-tier cold start can delay requests.
+## Setup and run
 
-## Local commands
+Run from the repository root. Prefer Python 3.12 to match CI/Render. Windows PowerShell:
 
-Follow [README.md](README.md) for platform-specific setup. Prefer Python 3.12 to match Render:
-
-```bash
+```powershell
 python -m venv venv
-# On Linux/macOS:
-source venv/bin/activate
-# On Windows PowerShell: .\venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt -r requirements-dev.txt
 python app.py
 ```
 
-Visit `http://127.0.0.1:5000/`. Browser smoke tests live in `tests/e2e` and
-start Flask automatically on a free local port. Install and run them with:
+Open http://127.0.0.1:5000/; `/healthz` must return `{"status":"ok"}`. Stop with Ctrl+C.
+On Linux/macOS activate with `source venv/bin/activate`. If PowerShell activation is blocked, invoke `.\venv\Scripts\python.exe` instead of `python` in the commands below; no policy change is needed.
 
-```bash
-python -m pip install -r requirements.txt -r requirements-dev.txt
+## Checks
+
+With the environment active, run the fast checks before and after a change:
+
+```powershell
+python -m compileall -q app.py tests
+python -m pytest tests/test_flask_smoke.py tests/test_privacy.py -q
+git diff --check
+```
+
+The fast suite covers `/`, `/healthz`, all five calculation modes, and privacy logging. For UI changes, install Chromium and run the existing browser/accessibility suite; its fixtures start local Flask on a free port:
+
+```powershell
 python -m playwright install chromium
-python -m pytest tests/e2e
+python -m pytest tests/e2e -q
+# Full Python suite, including browser tests:
+python -m pytest -q
 ```
 
-For a faster targeted Flask check when browser coverage is not relevant, use:
+Browser tests require external Bootstrap/Chart.js CDNs. Keep `PLAYWRIGHT_BASE_URL` unset for local checks; setting it targets that deployment instead.
+For frontend quality, CI uses Node.js 22 and `npm install --global @lhci/cli@0.15.1`, then `lhci autorun --config=lighthouserc.json` (starts Flask on port 5000; stop any existing server first). Thresholds: performance 0.75, accessibility 0.95, best practices/SEO 0.90. Production audits use the separate workflow/config and allow for Render cold starts.
 
-```bash
-python - <<'PY'
-from app import app
+## Task workflow and completion
 
-with app.test_client() as client:
-    assert client.get("/").status_code == 200
-    assert client.get("/healthz").json == {"status": "ok"}
-    response = client.post("/calculate", json={
-        "test_type": "z_proportions",
-        "params": {
-            "conv_control": 40, "n_control": 500,
-            "conv_test": 50, "n_test": 500,
-        },
-    })
-    assert response.status_code == 200 and response.json["success"], response.json
-
-print("Flask smoke checks passed")
-PY
-```
-
-Use `python -m compileall -q app.py` for a Python syntax check. For GitHub template changes, validate the YAML and inspect the rendered GitHub forms after they reach the default branch. Record which checks actually ran and which could not run.
-
-## Scope and completion
-
-1. Work from one issue on one dedicated branch and submit one focused PR; see [CONTRIBUTING.md](CONTRIBUTING.md).
-2. Meet the issue's acceptance criteria without unrelated refactors, statistical-method changes, dependency upgrades, or hosting changes. Raise follow-up issues for unrelated findings.
-3. Preserve the server-side request/response contract and Render deployment unless a task expressly changes them.
-4. Before declaring work done, review the diff, run applicable checks, document manual testing and limitations, and update documentation when behavior or workflows change.
-5. Include a linked issue, concise change summary, test evidence, UI screenshots when applicable, risks, deployment impact, and rollback notes in the PR. Do not claim unrun checks passed or merge without review.
+- Use the existing [Pet Projects board](https://github.com/users/FominP/projects/2); do not create a new board or a parallel task file. Set Status, Size, Area, Priority, and the current Iteration on the issue.
+- One issue, dedicated branch, focused PR against `main`; see `CONTRIBUTING.md`. Inspect `git status` first and preserve unrelated local changes, using a worktree when needed.
+- Meet acceptance criteria, review the diff, and report exact commands/results and blocked checks. Add screenshots for UI changes. Do not claim unrun checks passed.
+- Link the issue and include risk, deployment impact, and rollback in the PR. Move the issue to In review when ready; merge only after review.
+- Keep secrets, virtual environments, caches, and generated reports out of commits. Avoid unrelated statistical changes, dependency upgrades, and refactors.
